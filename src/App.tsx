@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Archive, Check, CircleDot, ListTodo, Plus, RotateCcw, Target, Trash2 } from 'lucide-react'
 import { Activity } from './Activity'
 import { MAX_TITLE_LENGTH, newTaskId, readTasks, saveTasks, type Task } from './tasks'
 
@@ -85,10 +86,17 @@ export function App() {
     <>
       <header className="topbar">
         <div className="topbar-inner">
-          <strong className="brand">Taskflow</strong>
+          <strong className="brand">
+            <span className="brand-mark"><ListTodo size={21} aria-hidden="true" /></span>
+            Taskflow
+          </strong>
           <nav className="navigation" aria-label="Список задач">
-            <button type="button" aria-pressed={view === 'active'} onClick={() => setView('active')}>Задачи</button>
-            <button type="button" aria-pressed={view === 'archive'} onClick={() => setView('archive')}>Архив</button>
+            <button type="button" aria-pressed={view === 'active'} onClick={() => setView('active')}>
+              <ListTodo size={17} aria-hidden="true" /> Задачи
+            </button>
+            <button type="button" aria-pressed={view === 'archive'} onClick={() => setView('archive')}>
+              <Archive size={16} aria-hidden="true" /> Архив
+            </button>
           </nav>
         </div>
       </header>
@@ -110,16 +118,22 @@ export function App() {
                 maxLength={MAX_TITLE_LENGTH}
                 onChange={(event) => setTitle(event.target.value)}
               />
-              <button className="primary" type="submit" disabled={!title.trim()}>Добавить</button>
+              <button className="primary" type="submit" disabled={!title.trim()}>
+                <Plus size={19} aria-hidden="true" /> Добавить
+              </button>
             </form>
 
             <section className="focus-panel panel" aria-labelledby="focus-title">
-              <h2 id="focus-title" ref={focusHeadingRef} tabIndex={-1}>В фокусе</h2>
+              <h2 id="focus-title" ref={focusHeadingRef} tabIndex={-1}>
+                <Target size={19} aria-hidden="true" /> В фокусе
+              </h2>
               {focused ? (
                 <>
                   <p className="focus-task">{focused.title}</p>
                   <div className="focus-actions">
-                    <button className="primary" type="button" onClick={() => changeCompletion(focused, true)}>Готово</button>
+                    <button className="primary" type="button" onClick={() => changeCompletion(focused, true)}>
+                      <Check size={18} aria-hidden="true" /> Готово
+                    </button>
                     <button className="clear-focus" type="button" onClick={clearFocus}>Снять фокус</button>
                   </div>
                 </>
@@ -137,15 +151,23 @@ export function App() {
               <ul className="task-list">
                 {active.map((task) => (
                   <li className="task-row" key={task.id}>
-                    <button className="mark-done" type="button" aria-label={`Завершить: ${task.title}`} onClick={() => changeCompletion(task, true)}>✓</button>
+                    <button className="mark-done icon-button" type="button" title="Завершить" aria-label={`Завершить: ${task.title}`} onClick={() => changeCompletion(task, true)}>
+                      <span className="check-circle"><Check size={13} strokeWidth={2.6} aria-hidden="true" /></span>
+                    </button>
                     <button
                       className="task-title"
                       type="button"
+                      title={focused?.id === task.id ? 'В фокусе' : 'Поставить в фокус'}
                       aria-label={`В фокус: ${task.title}`}
                       aria-pressed={focused?.id === task.id}
                       onClick={() => chooseFocus(task)}
-                    >{task.title}</button>
-                    <button className="delete-task" type="button" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>Удалить</button>
+                    >
+                      {task.title}
+                      {focused?.id === task.id && <CircleDot size={15} aria-hidden="true" />}
+                    </button>
+                    <button className="delete-task icon-button" type="button" title="Удалить" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>
+                      <Trash2 size={17} aria-hidden="true" />
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -166,8 +188,12 @@ export function App() {
                       <p>{task.title}</p>
                       <time dateTime={new Date(task.completedAt).toISOString()}>{completedDate.format(task.completedAt)}</time>
                     </div>
-                    <button className="restore-task" type="button" aria-label={`Вернуть: ${task.title}`} onClick={() => changeCompletion(task, false)}>Вернуть</button>
-                    <button className="delete-task" type="button" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>Удалить</button>
+                    <button className="restore-task icon-button" type="button" title="Вернуть" aria-label={`Вернуть: ${task.title}`} onClick={() => changeCompletion(task, false)}>
+                      <RotateCcw size={17} aria-hidden="true" />
+                    </button>
+                    <button className="delete-task icon-button" type="button" title="Удалить" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>
+                      <Trash2 size={17} aria-hidden="true" />
+                    </button>
                   </li>
                 ))}
               </ul>
