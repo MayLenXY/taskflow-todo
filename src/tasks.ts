@@ -10,7 +10,7 @@ export type TaskState = {
 }
 
 export const MAX_TITLE_LENGTH = 160
-const STORAGE_KEY = 'taskflow:tasks:v1'
+export const STORAGE_KEY = 'taskflow:tasks:v1'
 
 function isTask(value: unknown): value is Task {
   if (!value || typeof value !== 'object') return false

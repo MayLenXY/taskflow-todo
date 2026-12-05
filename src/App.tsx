@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Archive, Check, CircleDot, ListTodo, Plus, RotateCcw, Target, Trash2 } from 'lucide-react'
 import { Activity } from './Activity'
-import { MAX_TITLE_LENGTH, newTaskId, readTasks, saveTasks, type Task } from './tasks'
+import { MAX_TITLE_LENGTH, STORAGE_KEY, newTaskId, readTasks, saveTasks, type Task, type TaskState } from './tasks'
 
 const completedDate = new Intl.DateTimeFormat('ru', { dateStyle: 'medium' })
 
@@ -17,8 +17,15 @@ export function App() {
   const focusHeadingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
-    setStorageError(!saveTasks(state))
-  }, [state])
+    function syncTasks(event: StorageEvent) {
+      if (!storageError && (event.key === STORAGE_KEY || event.key === null)) {
+        setState(readTasks())
+      }
+    }
+
+    window.addEventListener('storage', syncTasks)
+    return () => window.removeEventListener('storage', syncTasks)
+  }, [storageError])
 
   const active = state.tasks.filter((task) => task.completedAt === null)
   const archived = state.tasks
@@ -26,13 +33,20 @@ export function App() {
     .sort((a, b) => b.completedAt - a.completedAt)
   const focused = active.find((task) => task.id === state.focusedId)
 
+  function updateTasks(change: (current: TaskState) => TaskState) {
+    const current = storageError ? state : readTasks()
+    const next = change(current)
+    setStorageError(!saveTasks(next))
+    setState(next)
+  }
+
   function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const trimmed = title.trim()
     if (!trimmed) return
 
     const task = { id: newTaskId(), title: trimmed, completedAt: null }
-    setState((current) => ({ ...current, tasks: [...current.tasks, task] }))
+    updateTasks((current) => ({ ...current, tasks: [...current.tasks, task] }))
     setTitle('')
     setAnnouncement(`Добавлена задача: ${task.title}`)
     inputRef.current?.focus()
@@ -40,7 +54,7 @@ export function App() {
 
   function changeCompletion(task: Task, completed: boolean) {
     const completedAt = completed ? Date.now() : null
-    setState((current) => ({
+    updateTasks((current) => ({
       tasks: current.tasks.map((item) => item.id === task.id ? { ...item, completedAt } : item),
       focusedId: completed && current.focusedId === task.id ? null : current.focusedId,
     }))
@@ -49,30 +63,35 @@ export function App() {
   }
 
   function chooseFocus(task: Task) {
-    setState((current) => ({ ...current, focusedId: task.id }))
+    updateTasks((current) => ({ ...current, focusedId: task.id }))
     setAnnouncement(`В фокусе: ${task.title}`)
     focusHeadingRef.current?.focus()
   }
 
   function clearFocus() {
-    setState((current) => ({ ...current, focusedId: null }))
+    updateTasks((current) => ({ ...current, focusedId: null }))
     setAnnouncement('Фокус снят')
     focusHeadingRef.current?.focus({ preventScroll: true })
   }
 
   function deleteTask(task: Task) {
-    setRemoved({ task, index: state.tasks.indexOf(task) })
-    setState((current) => ({
-      tasks: current.tasks.filter((item) => item.id !== task.id),
-      focusedId: current.focusedId === task.id ? null : current.focusedId,
-    }))
+    updateTasks((current) => {
+      const index = current.tasks.findIndex((item) => item.id === task.id)
+      if (index === -1) return current
+
+      setRemoved({ task: current.tasks[index], index })
+      return {
+        tasks: current.tasks.filter((item) => item.id !== task.id),
+        focusedId: current.focusedId === task.id ? null : current.focusedId,
+      }
+    })
     setAnnouncement(`Удалена задача: ${task.title}`)
     listHeadingRef.current?.focus({ preventScroll: true })
   }
 
   function undoDelete() {
     if (!removed) return
-    setState((current) => {
+    updateTasks((current) => {
       const tasks = [...current.tasks]
       tasks.splice(removed.index, 0, removed.task)
       return { ...current, tasks }
