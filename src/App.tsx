@@ -1,103 +1,120 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Archive, Check, CircleDot, ListTodo, Plus, RotateCcw, Target, Trash2 } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { Archive, Check, ChevronRight, ListTodo, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { Activity } from './Activity'
-import { MAX_TITLE_LENGTH, STORAGE_KEY, newTaskId, readTasks, saveTasks, type Task, type TaskState } from './tasks'
+import { TaskDetails } from './TaskDetails'
+import { ThemeToggle } from './ThemeToggle'
+import { dateFormats, messages, readLanguage, saveLanguage } from './i18n'
+import { MAX_TITLE_LENGTH, type Task } from './tasks/model'
+import { useTasks } from './tasks/useTasks'
 
-const completedDate = new Intl.DateTimeFormat('ru', { dateStyle: 'medium' })
+function getView() {
+  return location.hash === '#archive' ? 'archive' : 'active'
+}
+
+function subscribeToView(listener: () => void) {
+  window.addEventListener('hashchange', listener)
+  return () => window.removeEventListener('hashchange', listener)
+}
+
+const compactLayout = matchMedia('(max-width: 740px)')
+
+function subscribeToLayout(listener: () => void) {
+  compactLayout.addEventListener('change', listener)
+  return () => compactLayout.removeEventListener('change', listener)
+}
+
+function getCompactLayout() {
+  return compactLayout.matches
+}
 
 export function App() {
-  const [state, setState] = useState(readTasks)
+  const taskList = useTasks()
+  const { active, archived, storageError, removed } = taskList
+  const [language, setLanguage] = useState(readLanguage)
   const [title, setTitle] = useState('')
-  const [view, setView] = useState<'active' | 'archive'>('active')
-  const [storageError, setStorageError] = useState(false)
-  const [removed, setRemoved] = useState<{ task: Task; index: number } | null>(null)
+  const view = useSyncExternalStore(subscribeToView, getView)
+  const inlineDetails = useSyncExternalStore(subscribeToLayout, getCompactLayout)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [announcement, setAnnouncement] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const listHeadingRef = useRef<HTMLHeadingElement>(null)
-  const focusHeadingRef = useRef<HTMLHeadingElement>(null)
+  const copy = messages[language]
+  const nextLanguage = language === 'ru' ? 'en' : 'ru'
+  const { completedDate } = dateFormats[language]
 
-  useEffect(() => {
-    function syncTasks(event: StorageEvent) {
-      if (!storageError && (event.key === STORAGE_KEY || event.key === null)) {
-        setState(readTasks())
-      }
-    }
+  useLayoutEffect(() => {
+    document.documentElement.lang = language
+    document.title = copy.pageTitle
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]')
+    if (description) description.content = copy.description
+  }, [language, copy])
 
-    window.addEventListener('storage', syncTasks)
-    return () => window.removeEventListener('storage', syncTasks)
-  }, [storageError])
+  const selected = (view === 'active' ? active : archived).find((task) => task.id === selectedId)
+  const selectedDraft = selected ? drafts[selected.id] : undefined
 
-  const active = state.tasks.filter((task) => task.completedAt === null)
-  const archived = state.tasks
-    .filter((task): task is Task & { completedAt: number } => task.completedAt !== null)
-    .sort((a, b) => b.completedAt - a.completedAt)
-  const focused = active.find((task) => task.id === state.focusedId)
-
-  function updateTasks(change: (current: TaskState) => TaskState) {
-    const current = storageError ? state : readTasks()
-    const next = change(current)
-    setStorageError(!saveTasks(next))
-    setState(next)
+  function toggleLanguage() {
+    setLanguage(nextLanguage)
+    saveLanguage(nextLanguage)
+    setAnnouncement('')
   }
 
   function addTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const trimmed = title.trim()
-    if (!trimmed) return
-
-    const task = { id: newTaskId(), title: trimmed, completedAt: null }
-    updateTasks((current) => ({ ...current, tasks: [...current.tasks, task] }))
+    const task = taskList.add(title)
+    if (!task) return
     setTitle('')
-    setAnnouncement(`Добавлена задача: ${task.title}`)
+    setAnnouncement(`${copy.announcements.added}: ${task.title}`)
     inputRef.current?.focus()
   }
 
   function changeCompletion(task: Task, completed: boolean) {
-    const completedAt = completed ? Date.now() : null
-    updateTasks((current) => ({
-      tasks: current.tasks.map((item) => item.id === task.id ? { ...item, completedAt } : item),
-      focusedId: completed && current.focusedId === task.id ? null : current.focusedId,
-    }))
-    setAnnouncement(completed ? `В архиве: ${task.title}` : `Возвращена задача: ${task.title}`)
+    taskList.setCompleted(task.id, completed)
+    const message = completed ? copy.announcements.completed : copy.announcements.restored
+    setAnnouncement(`${message}: ${task.title}`)
     listHeadingRef.current?.focus({ preventScroll: true })
   }
 
-  function chooseFocus(task: Task) {
-    updateTasks((current) => ({ ...current, focusedId: task.id }))
-    setAnnouncement(`В фокусе: ${task.title}`)
-    focusHeadingRef.current?.focus()
+  function toggleDetails(task: Task) {
+    setSelectedId((id) => id === task.id ? null : task.id)
   }
 
-  function clearFocus() {
-    updateTasks((current) => ({ ...current, focusedId: null }))
-    setAnnouncement('Фокус снят')
-    focusHeadingRef.current?.focus({ preventScroll: true })
+  function clearDraft(id: string) {
+    setDrafts((current) => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }
+
+  function saveNote(task: Task, value: string) {
+    taskList.saveNote(task.id, value)
+    clearDraft(task.id)
+    setAnnouncement(`${copy.announcements.noteSaved}: ${task.title}`)
   }
 
   function deleteTask(task: Task) {
-    updateTasks((current) => {
-      const index = current.tasks.findIndex((item) => item.id === task.id)
-      if (index === -1) return current
-
-      setRemoved({ task: current.tasks[index], index })
-      return {
-        tasks: current.tasks.filter((item) => item.id !== task.id),
-        focusedId: current.focusedId === task.id ? null : current.focusedId,
-      }
-    })
-    setAnnouncement(`Удалена задача: ${task.title}`)
+    taskList.remove(task.id)
+    setAnnouncement(`${copy.announcements.deleted}: ${task.title}`)
     listHeadingRef.current?.focus({ preventScroll: true })
   }
 
+  const details = selected && (
+    <TaskDetails
+      key={selected.id}
+      task={selected}
+      copy={copy.note}
+      draft={selectedDraft}
+      onDraftChange={(value) => setDrafts((current) => ({ ...current, [selected.id]: value }))}
+      onSave={(value) => saveNote(selected, value)}
+      onCancel={() => clearDraft(selected.id)}
+    />
+  )
+
   function undoDelete() {
-    if (!removed) return
-    updateTasks((current) => {
-      const tasks = [...current.tasks]
-      tasks.splice(removed.index, 0, removed.task)
-      return { ...current, tasks }
-    })
-    setRemoved(null)
-    setAnnouncement(`Удаление отменено: ${removed.task.title}`)
+    const task = taskList.undoRemove()
+    if (!task) return
+    setAnnouncement(`${copy.announcements.deleteUndone}: ${task.title}`)
     listHeadingRef.current?.focus({ preventScroll: true })
   }
 
@@ -109,122 +126,135 @@ export function App() {
             <span className="brand-mark"><ListTodo size={21} aria-hidden="true" /></span>
             Taskflow
           </strong>
-          <nav className="navigation" aria-label="Список задач">
-            <button type="button" aria-pressed={view === 'active'} onClick={() => setView('active')}>
-              <ListTodo size={17} aria-hidden="true" /> Задачи
-            </button>
-            <button type="button" aria-pressed={view === 'archive'} onClick={() => setView('archive')}>
-              <Archive size={16} aria-hidden="true" /> Архив
-            </button>
-          </nav>
+          <div className="header-actions">
+            <nav className="navigation" aria-label={copy.navigation}>
+              <a href="#tasks" aria-current={view === 'active' ? 'page' : undefined}>
+                <ListTodo size={17} aria-hidden="true" /> {copy.tasks}
+              </a>
+              <a href="#archive" aria-current={view === 'archive' ? 'page' : undefined}>
+                <Archive size={16} aria-hidden="true" /> {copy.archive}
+              </a>
+            </nav>
+            <div className="header-preferences">
+              <button
+                type="button"
+                className="language-toggle icon-button"
+                aria-label={copy.languageSwitch}
+                title={copy.languageSwitch}
+                onClick={toggleLanguage}
+              >
+                {nextLanguage.toUpperCase()}
+              </button>
+              <ThemeToggle copy={copy.theme} />
+            </div>
+          </div>
         </div>
       </header>
 
       <main className="shell">
-        <h1>{view === 'active' ? 'Мои задачи' : 'Архив'}</h1>
+        <h1>{view === 'active' ? copy.myTasks : copy.archive}</h1>
         <p className="sr-only" role="status">{announcement}</p>
-        {storageError && <p className="notice" role="status">Браузер не сохранил изменения. Задачи доступны до перезагрузки.</p>}
+        {storageError && <p className="notice" role="status">{copy.storageError}</p>}
 
         {view === 'active' ? (
           <div className="active-layout">
             <form className="composer" onSubmit={addTask}>
-              <label className="sr-only" htmlFor="task-title">Новая задача</label>
+              <label className="sr-only" htmlFor="task-title">{copy.newTask}</label>
               <input
                 ref={inputRef}
                 id="task-title"
-                placeholder="Что нужно сделать?"
+                placeholder={copy.taskPlaceholder}
                 value={title}
                 maxLength={MAX_TITLE_LENGTH}
                 onChange={(event) => setTitle(event.target.value)}
               />
               <button className="primary" type="submit" disabled={!title.trim()}>
-                <Plus size={19} aria-hidden="true" /> Добавить
+                <Plus size={19} aria-hidden="true" /> {copy.add}
               </button>
             </form>
 
-            <section className="focus-panel panel" aria-labelledby="focus-title">
-              <h2 id="focus-title" ref={focusHeadingRef} tabIndex={-1}>
-                <Target size={19} aria-hidden="true" /> В фокусе
-              </h2>
-              {focused ? (
-                <>
-                  <p className="focus-task">{focused.title}</p>
-                  <div className="focus-actions">
-                    <button className="primary" type="button" onClick={() => changeCompletion(focused, true)}>
-                      <Check size={18} aria-hidden="true" /> Готово
-                    </button>
-                    <button className="clear-focus" type="button" onClick={clearFocus}>Снять фокус</button>
-                  </div>
-                </>
-              ) : (
-                <p className="focus-hint">Нажми на название задачи, чтобы держать её под рукой.</p>
-              )}
-            </section>
-
             <section className="task-panel panel" aria-labelledby="list-title">
               <div className="panel-heading">
-                <h2 id="list-title" ref={listHeadingRef} tabIndex={-1}>Активные</h2>
+                <h2 id="list-title" ref={listHeadingRef} tabIndex={-1}>{copy.active}</h2>
                 <span className="task-count">{active.length}</span>
               </div>
-              {active.length === 0 && <p className="empty">Список пуст. Добавь задачу в поле выше.</p>}
+              {active.length === 0 && <p className="empty">{copy.emptyTasks}</p>}
               <ul className="task-list">
                 {active.map((task) => (
-                  <li className="task-row" key={task.id}>
-                    <button className="mark-done icon-button" type="button" title="Завершить" aria-label={`Завершить: ${task.title}`} onClick={() => changeCompletion(task, true)}>
-                      <span className="check-circle"><Check size={13} strokeWidth={2.6} aria-hidden="true" /></span>
-                    </button>
-                    <button
-                      className="task-title"
-                      type="button"
-                      title={focused?.id === task.id ? 'В фокусе' : 'Поставить в фокус'}
-                      aria-label={`В фокус: ${task.title}`}
-                      aria-pressed={focused?.id === task.id}
-                      onClick={() => chooseFocus(task)}
-                    >
-                      {task.title}
-                      {focused?.id === task.id && <CircleDot size={15} aria-hidden="true" />}
-                    </button>
-                    <button className="delete-task icon-button" type="button" title="Удалить" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>
-                      <Trash2 size={17} aria-hidden="true" />
-                    </button>
+                  <li key={task.id}>
+                    <div className="task-row">
+                      <button className="mark-done icon-button" type="button" title={copy.completeTask} aria-label={`${copy.completeTask}: ${task.title}`} onClick={() => changeCompletion(task, true)}>
+                        <span className="check-circle"><Check size={13} strokeWidth={2.6} aria-hidden="true" /></span>
+                      </button>
+                      <button
+                        className="task-title"
+                        type="button"
+                        aria-expanded={selected?.id === task.id}
+                        aria-controls={selected?.id === task.id ? 'task-details' : undefined}
+                        onClick={() => toggleDetails(task)}
+                      >
+                        {task.title}
+                        <ChevronRight size={15} aria-hidden="true" />
+                      </button>
+                      <button className="delete-task icon-button" type="button" title={copy.deleteTask} aria-label={`${copy.deleteTask}: ${task.title}`} onClick={() => deleteTask(task)}>
+                        <Trash2 size={17} aria-hidden="true" />
+                      </button>
+                    </div>
+                    {inlineDetails && selected?.id === task.id && details}
                   </li>
                 ))}
               </ul>
             </section>
+            {!inlineDetails && details}
           </div>
         ) : (
           <div className="archive-layout">
             <section className="task-panel panel" aria-labelledby="archive-title">
               <div className="panel-heading">
-                <h2 id="archive-title" ref={listHeadingRef} tabIndex={-1}>Выполненные</h2>
+                <h2 id="archive-title" ref={listHeadingRef} tabIndex={-1}>{copy.completed}</h2>
                 <span className="task-count">{archived.length}</span>
               </div>
-              {archived.length === 0 && <p className="empty">Здесь появятся выполненные задачи.</p>}
+              {archived.length === 0 && <p className="empty">{copy.emptyArchive}</p>}
               <ul className="task-list">
                 {archived.map((task) => (
-                  <li className="task-row" key={task.id}>
-                    <div className="archive-task">
-                      <p>{task.title}</p>
-                      <time dateTime={new Date(task.completedAt).toISOString()}>{completedDate.format(task.completedAt)}</time>
+                  <li key={task.id}>
+                    <div className="task-row">
+                      <div className="archive-task">
+                        <button
+                          className="task-title"
+                          type="button"
+                          aria-expanded={selected?.id === task.id}
+                          aria-controls={selected?.id === task.id ? 'task-details' : undefined}
+                          onClick={() => toggleDetails(task)}
+                        >
+                          {task.title}
+                          <ChevronRight size={15} aria-hidden="true" />
+                        </button>
+                        <time dateTime={new Date(task.completedAt).toISOString()}>{completedDate.format(task.completedAt)}</time>
+                      </div>
+                      <button className="restore-task icon-button" type="button" title={copy.restoreTask} aria-label={`${copy.restoreTask}: ${task.title}`} onClick={() => changeCompletion(task, false)}>
+                        <RotateCcw size={17} aria-hidden="true" />
+                      </button>
+                      <button className="delete-task icon-button" type="button" title={copy.deleteTask} aria-label={`${copy.deleteTask}: ${task.title}`} onClick={() => deleteTask(task)}>
+                        <Trash2 size={17} aria-hidden="true" />
+                      </button>
                     </div>
-                    <button className="restore-task icon-button" type="button" title="Вернуть" aria-label={`Вернуть: ${task.title}`} onClick={() => changeCompletion(task, false)}>
-                      <RotateCcw size={17} aria-hidden="true" />
-                    </button>
-                    <button className="delete-task icon-button" type="button" title="Удалить" aria-label={`Удалить: ${task.title}`} onClick={() => deleteTask(task)}>
-                      <Trash2 size={17} aria-hidden="true" />
-                    </button>
+                    {inlineDetails && selected?.id === task.id && details}
                   </li>
                 ))}
               </ul>
             </section>
-            <Activity tasks={archived} />
+            <div className="archive-sidebar">
+              {!inlineDetails && details}
+              <Activity tasks={archived} language={language} copy={copy.activity} />
+            </div>
           </div>
         )}
 
         {removed && (
           <div className="undo">
-            <span>Задача удалена</span>
-            <button type="button" onClick={undoDelete}>Отменить</button>
+            <span>{copy.deleted}</span>
+            <button type="button" onClick={undoDelete}>{copy.undo}</button>
           </div>
         )}
       </main>
